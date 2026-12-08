@@ -32,9 +32,9 @@
     "@ghuri/tasks": "^0.1.0-alpha.1",
     "@ghuri/tenants": "^0.1.0-alpha.4",
     "@ghuri/vectors": "^0.1.0-alpha.0",
-    "@hono/node-server": "^2.1.0",
+    "@hono/node-server": "^2.1.11",
     "ai": "^7.0.0",
-    "hono": "^4.13.0",
+    "hono": "^5.0.0",
     "jiti": "^2.7.0",
     "postgres": "^4.1.0",
     "zod": "^4.1.0"
@@ -50,6 +50,6 @@
     "wrangler": "^4.160.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   }
 }
