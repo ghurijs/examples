@@ -159,8 +159,8 @@ Stripe are in-process fakes ([`tests/helpers.ts`](tests/helpers.ts)): no network
 Framework bugs and rough edges found while building this app, against the published packages (tenants
 0.1.0-alpha.4, billing 0.1.0-alpha.1, agents 0.1.0-alpha.6, tasks 0.1.0-alpha.0, vectors 0.1.0-alpha.0, core
 0.1.0-alpha.5, orm 0.1.0-alpha.6, auth 0.1.0-alpha.4, rest 0.1.0-alpha.2). None is fixed here; the app works around
-each one and says so in a comment. Fixed since in the packages: finding 1 (`@ghuri/tasks` 0.1.0-alpha.1, which this
-app now requires).
+each one and says so in a comment. Fixed since in the packages: findings 1, 2, 3, 4,
+7 and 10; each one says where, and this app no longer works around 1, 2 and 7.
 
 ### Bugs
 
@@ -171,25 +171,16 @@ app now requires).
    `examples/blog` and every `startproject` app failed the same way. The id is now made on first use, and the
    package has a workerd test with a real Miniflare Queue (ghurijs/tasks#3). New projects get it from
    `@ghuri/cli` 0.1.0-alpha.8.
-2. **agents — `UsageLimitExceeded` from `enqueue()` / `run()` in an app view is a 500.** Only the agents' own views
-   map it (`modelCallError()`); it is not an HTTP error and no exception handler is registered, so a project view
-   that calls `agent.enqueue()` answers 500 when the plan's budget is spent. Repro: `POST /api/ask/` over budget
-   without the `try/catch` in [`src/support/views.ts`](src/support/views.ts). Fix: register an exception handler
-   (`registerExceptionHandler(UsageLimitExceeded, …)` → `usageThrottled()`) in `AgentsConfig.ready()`, or make it a
-   `Throttled` subclass.
-3. **agents (security) — password hashes in logs.** `UsageLimitExceeded.subject.user` is the full user instance.
-   Anything that inspects the error prints it, including `@ghuri/tasks`' retry log
-   (`console.warn('[ghuri.tasks] agents.run … attempt 1/3 failed; …', error)` prints `user: User { password:
-   'pbkdf2_sha256$…' }`). Repro: `GHURI_TEST_DB=sqlite npx vitest run tests/limits.test.ts --silent=false | grep
-   pbkdf2`. Fix: keep only `{ scope, key }` (and the user's pk) on the error, or make `user` non-enumerable; consider
-   an `[inspect.custom]` on `AbstractBaseUser` that omits `password`.
-4. **auth — token login and the JWT views are not throttled.** `ObtainAuthTokenView`, `TokenObtainPairView`,
-   `TokenRefreshView`, `TokenVerifyView` and `TokenBlacklistView` extend a plain core `View` (`TokenEndpoint`), so
-   `REST_FRAMEWORK.DEFAULT_THROTTLE_CLASSES` never reaches them; in DRF, `ObtainAuthToken` is an `APIView` and is
-   throttled. Password guessing is unlimited. Repro: an app with `DEFAULT_THROTTLE_CLASSES: [AnonRateThrottle]`,
-   `anon: '2/min'`, routing `obtainAuthToken` and an `APIView`: four POSTs answer 400, 400, 400, 400 on the token
-   view and 200, 200, 429, 429 on the `APIView`. Workaround: [`LoginView`](src/workspaces/views.ts) (an `APIView` with a
-   `login` scope) wraps it. Fix: make `TokenEndpoint` an `APIView` (or run the configured throttles in it).
+2. **Fixed in `@ghuri/agents` 0.1.0-alpha.11 — `UsageLimitExceeded` in an app view was a 500.** Only the agents' own
+   views mapped it, so `POST /api/ask/` over budget answered 500 unless the view caught the error. Any view now
+   answers 429 with `Retry-After`; [`src/support/views.ts`](src/support/views.ts) no longer catches it.
+3. **Fixed in `@ghuri/agents` 0.1.0-alpha.10 and `@ghuri/auth` 0.1.0-alpha.6 — password hashes in logs.**
+   `UsageLimitExceeded.subject.user` was the full user instance, and `@ghuri/tasks`' retry log printed it, hash
+   included. The error no longer prints the user, and a printed user shows `password: '<hidden>'`.
+4. **Fixed in `@ghuri/auth` 0.1.0-alpha.6 — token login and the JWT views were not throttled.** They extended a plain
+   core `View`, so `DEFAULT_THROTTLE_CLASSES` never reached them and password guessing was unlimited. They follow it
+   now, and take `throttleClasses` / `throttleScope`. (DRF's own `ObtainAuthToken` is not throttled by default.) This
+   app keeps [`LoginView`](src/workspaces/views.ts), an `APIView` with a `login` scope.
 5. **tenants — `tenantNotRequired()` silently does nothing on a View class, an `include()` or the admin.** It marks
    the object it is given, and `View.asView()` copies only the CSRF / X-Frame-Options markers, so
    `path('healthz/', tenantNotRequired(HealthView))` still answers 404 under `TENANTS.REQUIRED`
@@ -205,13 +196,10 @@ app now requires).
    §14; this is what it costs today.) Workaround: `WorkspaceMiddleware` runs `/admin/` inside `withoutTenant()`.
    Fix: have tenant-scoped `ModelAdmin`s read through `unscoped` / `withoutTenant()` for superusers, and show the
    tenant column.
-7. **vectors — deleting a tenant leaves its vectors behind.** The vectors and the `vectors_vectordocument` manifest
-   are keyed by the tenant pk in a namespace string, with no foreign key, so deleting a workspace cascades its rows but
-   keeps its embeddings and chunk text (in Vectorize metadata, `vectors_pgembedding` or `vectors_vectorembedding`).
-   That is a data-retention problem (a deleted customer's documents stay searchable to anyone who can reach that
-   namespace, and stay stored). Workaround: a `preDelete` receiver on `Workspace` in
-   [`src/knowledge/app.ts`](src/knowledge/app.ts) runs `documents.clear()` as the workspace. Fix: let tenants signal
-   deletion (or document the receiver) and offer `clear_index --tenant` for every index at once.
+7. **Fixed in `@ghuri/vectors` 0.1.0-alpha.2 — deleting a tenant left its vectors behind.** They carry the tenant in a
+   namespace string, so deleting a workspace cascaded its rows but kept its embeddings and chunk text. Deleting a
+   `TENANTS.MODEL` row now clears every tenant-scoped index, as a task; the `preDelete` receiver this app had is gone.
+   `ghuri clear_index --tenant <pk>` clears a workspace that was deleted before.
 
 ### Rough edges
 
@@ -227,11 +215,8 @@ app now requires).
    find uploaded files (`FileNotFoundError`). Repro: `bash scripts/node-smoke.sh` with the `!onPostgres(env)` guard
    removed from `STORAGES` in [`src/settings.ts`](src/settings.ts). Fix: a CLI switch (`--node` / `GHURI_RUNTIME=node`)
    that skips the wrangler bindings, or document the guard.
-10. **orm / tasks docs — `onCommit()` must be awaited, and the tasks README does not.** `onCommit()` is async (it
-    runs the callback at once outside a transaction). Written Django-style without `await`, as the `@ghuri/tasks`
-    README shows (`onCommit(() => notifySubscribers.enqueue(post.pk))`), the enqueue is a floating promise: it works
-    on Node, and on Workers it is dropped after the response, so the task is never queued. The docs site has the
-    `await`; the README does not. Fix the README; consider returning the callback's result and a lint note.
+10. **Fixed in the `@ghuri/tasks` README — `onCommit()` was shown without `await`.** It is async, so the enqueue was a
+    floating promise: it worked on Node, and on Workers it could be dropped after the response.
 11. **agents — no typed way to read a background run's result.** `EnqueueResult.taskResultId` says "for
     `getResult()` later", but `agentRunTask()` is typed as a `TaskLike` without `getResult()`, so
     [`AskResultView`](src/support/views.ts) casts to `any`. Fix: `getRunResult(id)` in `@ghuri/agents`, or type
