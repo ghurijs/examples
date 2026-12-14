@@ -9,6 +9,10 @@
   // Ghuri needs Node.js APIs on Workers (AsyncLocalStorage, Buffer, …).
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // Run the Worker near its database: a request makes several queries, and every one is a round trip.
+  "placement": { "mode": "smart" },
+  "minify": true,
+  "upload_source_maps": true,
 
   // D1 database used by d1('DB') in src/settings.ts.
   // Local development (`ghuri runserver`, `ghuri migrate`) works with the placeholder id below.
