@@ -121,6 +121,7 @@ describe(`tenant isolation (${using})`, () => {
   it("deletes a workspace's vectors with the workspace", async () => {
     const { a, b } = await twoWorkspaces()
     await Workspace.objects.filter({ pk: a.pk }).delete()
+    await drain() // @ghuri/vectors clears a deleted workspace's vectors in a task
     const left = (await VectorDocument.objects.all().fetch()).map((r) => r.namespace)
     expect(left).toHaveLength(1)
     expect(await runAsTenant(b, () => documents.keys())).toHaveLength(1)
