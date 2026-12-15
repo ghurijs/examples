@@ -1,5 +1,6 @@
 // Upload → embed → ask: a member uploads a document, the `knowledge.embedDocument` task chunks and embeds it into the
 // workspace's vector index, and the support agent answers from it (JSON, SSE, with memory, and in the background).
+import { ConversationSummary } from '@ghuri/agents'
 import { describe, expect, it } from 'vitest'
 import { Document } from '../src/knowledge/models'
 import { documents } from '../src/knowledge/vectors'
@@ -68,6 +69,32 @@ describe(`upload → embed → ask (${using})`, () => {
     expect(roles.filter((r: string) => r === 'assistant').length).toBeGreaterThanOrEqual(2)
     const conv = await runAsTenant(acme, () => Conversation.objects.get({ pk: conversationId }))
     expect(conv.workspaceId).toBe(acme.pk)
+  })
+
+  it('summarizes the oldest turns of a long thread, and keeps every message', async () => {
+    const agents = h.ctx.settings.AGENTS as Record<string, unknown>
+    const before = agents.HISTORY
+    agents.HISTORY = { maxMessages: 6, summarize: true } // a question is 4 messages: search, result, answer
+    try {
+      const alice = await makeUser('alice')
+      const acme = await makeWorkspace('acme', [{ user: alice }])
+      const headers = await as(alice, acme)
+      await upload(h, headers, 'refunds.md', REFUNDS)
+      let conversationId: string | undefined
+      for (const message of ['refund card', 'shipping DHL', 'annual plans pro rata']) {
+        const res = await h.api.post('/agents/support/chat', { message, conversationId }, { headers })
+        expect(res.status).toBe(200)
+        conversationId = res.data.conversationId
+      }
+      const cuts: any[] = await ConversationSummary.objects.filter({ conversation: conversationId })
+      expect(cuts).toHaveLength(1)
+      expect(cuts[0].content).not.toBe('')
+      expect(cuts[0].model).toBe('fake:agentdesk')
+      const detail = await h.api.get(`/agents/support/conversations/${conversationId}/`, undefined, { headers })
+      expect(detail.data.messages.filter((m: any) => m.role === 'user')).toHaveLength(3)
+    } finally {
+      agents.HISTORY = before
+    }
   })
 
   it('streams the answer as server-sent events', async () => {
