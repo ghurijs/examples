@@ -243,6 +243,9 @@ export const settings = defineSettings((env) => ({
     USAGE_LIMITS: { tenant: usageLimits('agentTokens') },
     TRACE_RUNS: true,
     MAX_STEPS: 4,
+    // Long support threads: send at most 40 stored messages, summarize what falls out, and keep the full tool
+    // results (ticket lists, search hits) of the last 3 turns only. The database keeps every message.
+    HISTORY: { maxMessages: 40, summarize: true, keepToolResults: 3 },
   },
 
   TIME_ZONE: 'UTC',
