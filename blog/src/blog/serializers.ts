@@ -39,7 +39,9 @@ export class PostSerializer extends ModelSerializer<Post> {
   tags = new SlugRelatedField({ slugField: 'slug', many: true, required: false, queryset: Tag.objects.all() })
   commentCount = new SerializerMethodField()
 
-  async getCommentCount(post: Post) {
-    return Comment.objects.filter({ post: post.pk, approved: true }).count()
+  // PostViewSet's queryset counts approved comments in the posts query (`approvedComments`); a post saved or loaded
+  // elsewhere (a create response, GraphQL) counts them with one query.
+  async getCommentCount(post: Post & { approvedComments?: number }) {
+    return post.approvedComments ?? Comment.objects.filter({ post: post.pk, approved: true }).count()
   }
 }

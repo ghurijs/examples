@@ -10,7 +10,7 @@ import {
   PageNumberPagination,
   SearchFilter,
 } from '@ghuri/rest'
-import { Q } from '@ghuri/orm'
+import { Count, Q } from '@ghuri/orm'
 import { Comment, Post, Tag } from './models'
 import { IsAuthorOrReadOnly } from './permissions'
 import { CommentSerializer, PostSerializer, TagSerializer } from './serializers'
@@ -22,7 +22,13 @@ export class BlogPagination extends PageNumberPagination {
 }
 
 export class PostViewSet extends ModelViewSet<Post> {
-  queryset = Post.objects.all().selectRelated('author').prefetchRelated('tags')
+  // The author joined, the tags prefetched and the approved comments counted in the same query as the posts: a page
+  // of posts costs the same few queries whatever its size.
+  queryset = Post.objects
+    .all()
+    .selectRelated('author')
+    .prefetchRelated('tags')
+    .annotate({ approvedComments: Count('comments', { filter: Q({ comments__approved: true }), distinct: true }) })
   serializerClass = PostSerializer
   permissionClasses = [IsAuthenticatedOrReadOnly, IsAuthorOrReadOnly]
   paginationClass = BlogPagination
