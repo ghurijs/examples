@@ -1,6 +1,6 @@
 // Admin registrations for the blog (@ghuri/admin). Importing this module (BlogConfig.admin) registers them.
 import { action, admin, display, ModelAdmin, TabularInline } from '@ghuri/admin'
-import type { QuerySet } from '@ghuri/orm'
+import { Count, type QuerySet } from '@ghuri/orm'
 import type { Context } from 'hono'
 import { Comment, Post, Tag } from './models'
 
@@ -38,9 +38,15 @@ export class PostAdmin extends ModelAdmin<Post> {
     ['Publishing', { fields: ['author', 'tags', 'published', 'createdAt', 'updatedAt'] }],
   ]
 
-  @display({ description: 'Comments' })
-  async commentCount(post: Post) {
-    return Comment.objects.filter({ post: post.pk }).count()
+  // Count comments in the changelist query instead of once per row (Django's annotate-in-get_queryset idiom); the
+  // annotation also makes the column sortable.
+  override getQueryset(c: Context): QuerySet<Post> {
+    return super.getQueryset(c).annotate({ numComments: Count('comments', { distinct: true }) })
+  }
+
+  @display({ description: 'Comments', ordering: 'numComments' })
+  async commentCount(post: Post & { numComments?: number }) {
+    return post.numComments ?? Comment.objects.filter({ post: post.pk }).count()
   }
 
   @action({ description: 'Unpublish selected posts', permissions: ['change'] })

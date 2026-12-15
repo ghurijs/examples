@@ -10,6 +10,7 @@ import {
   graphqlQuery,
   payloadErrors,
 } from '@ghuri/graphql/testing'
+import { captureQueries } from '@ghuri/orm'
 import { setupTestDatabase, type TestBackend, type TestDatabase } from '@ghuri/orm/testing'
 import { APIClient } from '@ghuri/rest/testing'
 import { memoryStorage } from '@ghuri/storage'
@@ -172,6 +173,30 @@ describe('posts API', () => {
     expect((await api.get('/api/posts/c/')).data.commentCount).toBe(1)
     expect(await Comment.objects.filter({ post }).count()).toBe(1)
   })
+
+  it('counts approved comments in the list query: the same queries for any page size', async () => {
+    const alice = await makeUser('alice')
+    const [js, ts] = [await Tag.objects.create({ name: 'js', slug: 'js' }), await Tag.objects.create({ name: 'ts', slug: 'ts' })]
+    for (let i = 1; i <= 8; i++) {
+      const post = await makePost(alice, { title: `Post ${i}`, slug: `post-${i}` })
+      await post.tags.set([js, ts])
+      for (let k = 0; k < i % 3; k++) await Comment.objects.create({ post, name: 'Ann', body: `c${k}` })
+      await Comment.objects.create({ post, name: 'Spam', body: 'spam', approved: false })
+    }
+    const counts = (data: any) => Object.fromEntries(data.results.map((p: any) => [p.slug, p.commentCount]))
+    const expected = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`post-${i}`, i % 3]))
+
+    const [small, q2] = await captureQueries(() => api.get('/api/posts/', { pageSize: 2 }))
+    const [all, q8] = await captureQueries(() => api.get('/api/posts/', { pageSize: 8 }))
+    expect(counts(all.data)).toEqual(expected)
+    expect(Object.keys(counts(small.data))).toHaveLength(2)
+    expect(q8.length).toBe(q2.length) // count, page (author joined, comments counted), tag links, tags
+
+    // A search that joins tags (two per post) does not inflate the counts.
+    const found = await api.get('/api/posts/', { search: 'js', pageSize: 8 })
+    expect(found.data.count).toBe(8)
+    expect(counts(found.data)).toEqual(expected)
+  })
 })
 
 describe('OpenAPI', () => {
@@ -195,6 +220,25 @@ describe('admin', () => {
     const res = await api.client.get('/admin/blog/post/')
     expect(res.status).toBe(200)
     expect(await res.text()).toContain('In the admin')
+  })
+
+  it('counts comments in the changelist query and sorts by them', async () => {
+    const admin = await makeUser('admin', { isStaff: true, isSuperuser: true })
+    // Comment counts in an order that matches neither the titles nor the creation order.
+    const comments = [3, 6, 1, 5, 2, 4]
+    for (let i = 1; i <= 6; i++) {
+      const post = await makePost(admin, { title: `Row ${i}`, slug: `row-${i}` })
+      for (let k = 0; k < comments[i - 1]; k++) await Comment.objects.create({ post, name: 'Ann', body: `c${k}` })
+    }
+    await api.client.forceLogin(admin)
+    const [res, queries] = await captureQueries(() => api.client.get('/admin/blog/post/'))
+    expect(res.status).toBe(200)
+    // No per-row comment query: the count is part of the changelist query.
+    expect(queries.filter((q) => /^SELECT COUNT\(\*\) AS "n" FROM "blog_comment"/.test(q.sql))).toEqual([])
+    const rows = (html: string) => [...new Set(html.match(/Row \d/g))]
+    // o=-4: the Comments column (index 0 is the action checkbox), most first.
+    const sorted = await (await api.client.get('/admin/blog/post/', { query: { o: '-4' } })).text()
+    expect(rows(sorted)).toEqual(['Row 2', 'Row 4', 'Row 6', 'Row 1', 'Row 5', 'Row 3'])
   })
 })
 
