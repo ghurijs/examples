@@ -246,6 +246,9 @@ export const settings = defineSettings((env) => ({
     // Long support threads: send at most 40 stored messages, summarize what falls out, and keep the full tool
     // results (ticket lists, search hits) of the last 3 turns only. The database keeps every message.
     HISTORY: { maxMessages: 40, summarize: true, keepToolResults: 3 },
+    // A support agent's answers can take a while: a client that loses the stream (a phone switching networks) resumes
+    // it with useChat({ resume: true }) instead of starting over.
+    RESUMABLE_STREAMS: true,
   },
 
   TIME_ZONE: 'UTC',
