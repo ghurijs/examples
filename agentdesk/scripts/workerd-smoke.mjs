@@ -155,6 +155,16 @@ try {
     String(stream.data).slice(0, 300),
   )
 
+  // The stream was recorded (RESUMABLE_STREAMS): its chunks are in D1, and once the answer is over there is nothing to
+  // resume (204), so a client that lost it reads the saved messages instead.
+  const resumed = await call('GET', `/agents/support/chat/${chat.data.conversationId}/stream`, { headers: inAcme })
+  check('a finished stream has nothing to resume (204)', resumed.status === 204, String(resumed.status))
+  const recorded = await db
+    .prepare('SELECT COUNT(*) AS n FROM agents_streamchunk WHERE conversation_id = ?')
+    .bind(chat.data.conversationId)
+    .first()
+  check('the streamed answer was recorded in D1', Number(recorded?.n) > 0, JSON.stringify(recorded))
+
   const ask = await call('POST', '/api/ask/', { headers: inAcme, json: { message: 'refund days' } })
   check('background question accepted (202)', ask.status === 202, JSON.stringify(ask.data))
   let answer
